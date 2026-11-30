@@ -22,7 +22,6 @@
 
 GroupManager::GroupManager(nlohmann::json groupList) : mProcessGroups(), mContainerGroups()
 {
-
     // Attempt to parse group JSON
 
     // Get process groups
@@ -41,7 +40,6 @@ GroupManager::GroupManager(nlohmann::json groupList) : mProcessGroups(), mContai
                 LOG_WARN("Malformed group %s - no 'processes' array", groupName.c_str());
                 continue;
             }
-
 	    std::vector<std::string> processList = group["processes"];
 
             // Got valid group info, parse process names into regexes and add to list
