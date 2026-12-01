@@ -64,10 +64,6 @@ public:
     void updateAliveStatus();
 
 private:
-    friend class ProcessMetricTestAccess;
-    friend class ProcessTestAccess;
-    friend class MemoryMetricTestAccess;
-
     pid_t getParentPid() const;
 
     std::string getName(std::string::size_type maxLength) const;

@@ -552,7 +552,7 @@ void MemoryMetric::recordGpuMeasurement(pid_t pid, long double memoryUsedKb)
     }
 
     Process process(pid, maxGpuProcessStringLength);
-    Measurement used("Memory_Usage_KB");
+    Measurement used("Memory Usage KB");
     used.AddDataPoint(memoryUsedKb);
     mGpuMeasurements.emplace(pid, gpuMeasurement(std::move(process), std::move(used)));
 }

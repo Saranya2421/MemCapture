@@ -24,7 +24,6 @@
 #include <fstream>
 #include <optional>
 #include <filesystem>
-#include <fcntl.h>
 #include <stdexcept>
 #include <sys/stat.h>
 

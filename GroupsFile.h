@@ -26,6 +26,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace groups_file {
 
@@ -41,59 +42,64 @@ public:
     ScopedFileDescriptor(const ScopedFileDescriptor &) = delete;
     ScopedFileDescriptor &operator=(const ScopedFileDescriptor &) = delete;
 
+    ScopedFileDescriptor(ScopedFileDescriptor &&other) noexcept : fd_(other.fd_)
+    {
+        other.fd_ = -1;
+    }
+
+    ScopedFileDescriptor &operator=(ScopedFileDescriptor &&other) noexcept
+    {
+        if (this != &other) {
+            if (fd_ >= 0) {
+                close(fd_);
+            }
+            fd_ = other.fd_;
+            other.fd_ = -1;
+        }
+        return *this;
+    }
+
 private:
     int fd_;
 };
 
-inline bool isAllowedPath(const std::filesystem::path &path, bool runningAsRoot)
+inline int openRootFileWithoutSymlinks(const std::filesystem::path &path)
 {
-    if (!runningAsRoot) {
-        return true;
+    if (!path.is_absolute() || path.filename().empty()) {
+        return -1;
     }
-    static const char *const allowedPaths[] = {
-        "/etc/groups.json",
-        "/tmp/memcapture/etc/groups.json",
-        "/media/apps/memcapture/etc/groups.json",
-    };
-    const auto normalized = path.lexically_normal();
-    for (const auto *allowed : allowedPaths) {
-        if (normalized == std::filesystem::path(allowed)) {
-            return true;
-        }
-    }
-    return false;
-}
 
-inline bool hasTrustedParentChain(const std::filesystem::path &path)
-{
-    std::filesystem::path current;
-    for (const auto &component : path.lexically_normal().parent_path()) {
-        current /= component;
-        
-        // Skip root directory; it is implicitly trusted and may have special attributes
-        // in some environments (containers, sandboxes, etc.)
-        if (current == std::filesystem::path("/")) {
-            continue;
-        }
-        
-        struct stat dirInfo {};
-        if (lstat(current.c_str(), &dirInfo) != 0 || !S_ISDIR(dirInfo.st_mode) ||
-            dirInfo.st_uid != 0) {
-            return false;
-        }
-        const bool writableByOthers = (dirInfo.st_mode & (S_IWGRP | S_IWOTH)) != 0;
-        
-        // Allow 777 permissions for /media/apps (shared app partition) and its subdirectories
-        // /tmp and similar use sticky bit (S_ISVTX) for protection instead
-        const std::string currentStr = current.string();
-        const bool isMediaAppsOrSubdir = (currentStr == "/media/apps" || 
-                                          currentStr.find("/media/apps/") == 0);
-        
-        if (writableByOthers && (dirInfo.st_mode & S_ISVTX) == 0 && !isMediaAppsOrSubdir) {
-            return false;
-        }
+    ScopedFileDescriptor current(open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (current.get() < 0) {
+        return -1;
     }
-    return true;
+
+    auto component = path.begin();
+    if (component == path.end()) {
+        return -1;
+    }
+    ++component;
+
+    for (; component != path.end(); ++component) {
+        const std::string name = component->string();
+        auto next = component;
+        ++next;
+
+        if (next == path.end()) {
+            return openat(current.get(), name.c_str(),
+                          O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        }
+
+        const int directoryFd =
+            openat(current.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (directoryFd < 0) {
+            return -1;
+        }
+        ScopedFileDescriptor directory(directoryFd);
+
+        current = std::move(directory);
+    }
+    return -1;
 }
 
 inline bool isTrustedRegularFile(const struct stat &fileInfo, bool runningAsRoot)
@@ -104,15 +110,13 @@ inline bool isTrustedRegularFile(const struct stat &fileInfo, bool runningAsRoot
 
 inline nlohmann::json read(const std::filesystem::path &path, bool runningAsRoot)
 {
-    if (!isAllowedPath(path, runningAsRoot)) {
-        throw std::runtime_error("groups file path is not allowed for privileged execution");
-    }
-    if (runningAsRoot && !hasTrustedParentChain(path)) {
-        throw std::runtime_error("groups file directory is not trusted for privileged execution");
-    }
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int fd = runningAsRoot
+                       ? openRootFileWithoutSymlinks(path)
+                       : open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
-        throw std::runtime_error("unable to open groups file");
+        throw std::runtime_error(runningAsRoot
+                                     ? "unable to open groups file without following symlinks; an absolute path is required"
+                                     : "unable to open groups file");
     }
     const ScopedFileDescriptor file(fd);
 
@@ -142,4 +146,3 @@ inline nlohmann::json read(const std::filesystem::path &path, bool runningAsRoot
 }
 
 } // namespace groups_file
-
